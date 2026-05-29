@@ -6,7 +6,12 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.chat_models import ChatOllama
 
-# Procesa y divide los documentos PDF en fragmentos
+
+# =========================
+# CARGA Y PROCESAMIENTO
+# =========================
+
+# Procesa los documentos PDF y los divide en fragmentos
 processed_documents = chunk_pdfs()
 
 # Modelo de embeddings multilenguaje gratuito
@@ -14,21 +19,20 @@ embedding_model = HuggingFaceEmbeddings(
     model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 )
 
-# Guarda los fragmentos procesados en la base de datos vectorial ChromaDB
-db = save_to_chroma_db(processed_documents, embedding_model)
-
-# Pregunta de ejemplo para consultar la información
-query = "Cuales son los materiales que se utilizaran en este prototipo y cuales son sus caracteristicas principales?"
-
-# Busca los fragmentos más similares a la pregunta
-docs = db.similarity_search_with_score(query, k=4)
-
-# Une el contenido encontrado para crear el contexto
-context = "\n\n---\n\n".join(
-    [doc.page_content for doc, _score in docs]
+# Guarda los fragmentos en ChromaDB
+db = save_to_chroma_db(
+    processed_documents,
+    embedding_model
 )
 
-# Plantilla del prompt que se enviará al modelo
+# Inicializa el modelo local de Ollama
+model = ChatOllama(model="llama3")
+
+
+# =========================
+# PLANTILLA DEL PROMPT
+# =========================
+
 PROMPT_TEMPLATE = """
 Eres un asistente especializado en analizar documentos PDF.
 
@@ -43,28 +47,59 @@ PREGUNTA:
 INSTRUCCIONES:
 - Responde en el mismo idioma de la pregunta.
 - Da respuestas amplias, detalladas y bien explicadas.
-- Explica los conceptos importantes paso a paso cuando sea posible.
+- Explica conceptos importantes paso a paso.
 - Si el contexto contiene listas o procesos, descríbelos completos.
 - No inventes información.
 - Si la información no existe en el contexto, indícalo claramente.
 - Usa párrafos claros y organizados.
-- Intenta que la respuesta sea lo más útil y educativa posible.
+- Intenta que la respuesta sea educativa y útil.
 """
 
-# Crea el prompt usando el contexto y la pregunta
-prompt_template = ChatPromptTemplate.from_template(PROMPT_TEMPLATE)
-
-prompt = prompt_template.format(
-    context=context,
-    question=query
+# Crea la plantilla del prompt
+prompt_template = ChatPromptTemplate.from_template(
+    PROMPT_TEMPLATE
 )
 
-# Inicializa el modelo local de Ollama con Llama 3
-model = ChatOllama(model="llama3")
 
-# Genera la respuesta utilizando el modelo
-response = model.invoke(prompt)
+# =========================
+# FUNCIÓN PRINCIPAL
+# =========================
 
-# Muestra la respuesta final en consola
-print("\n===== RESPUESTA =====\n")
-print(response.content)
+def ask_question(query):
+
+    # Busca los fragmentos más similares
+    docs = db.similarity_search_with_score(
+        query,
+        k=4
+    )
+
+    # Une el contenido encontrado
+    context = "\n\n---\n\n".join(
+        [doc.page_content for doc, _score in docs]
+    )
+
+    # Genera el prompt final
+    prompt = prompt_template.format(
+        context=context,
+        question=query
+    )
+
+    # Genera la respuesta usando Llama 3
+    response = model.invoke(prompt)
+
+    # Retorna únicamente el texto
+    return response.content
+
+
+# =========================
+# PRUEBA EN CONSOLA
+# =========================
+
+if __name__ == "__main__":
+
+    query = input("Haz una pregunta: ")
+
+    response = ask_question(query)
+
+    print("\n===== RESPUESTA =====\n")
+    print(response)
